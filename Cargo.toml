@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["shell", "tusche-rosie"]
+members = ["shell"]
 
 [profile.release]
 opt-level = "s"
