@@ -11,6 +11,19 @@ pub const REFRESHES: [u32; 5] = [1, 3, 6, 12, 0];
 /// How much darker than they are the greys of a page are shown.
 pub const DARKNESSES: u8 = 3;
 
+/// How often what moves is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Motion {
+    Steady,
+    Quick,
+    /// Sixty pictures a second, where the reader has the time for it.
+    Sixty,
+}
+
+impl Motion {
+    pub const ALL: [Motion; 3] = [Motion::Steady, Motion::Quick, Motion::Sixty];
+}
+
 /// What the engine is started with: another value of any of it needs it started again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ForEngine {
@@ -18,18 +31,18 @@ pub struct ForEngine {
     /// Do not load from the hosts in `../blocked-hosts.txt`.
     pub block: bool,
     pub pictures: bool,
-    /// Pages move twice as often as at the steady pace.
-    pub quick: bool,
+    pub motion: Motion,
 }
 
 impl ForEngine {
     /// The time from one picture of the engine to the next. A page that is turned waits
     /// for the engine's clock, more than once on its way.
     pub fn frame_ms(&self) -> u32 {
-        if self.quick {
-            66
-        } else {
-            125
+        match self.motion {
+            Motion::Steady => 125,
+            Motion::Quick => 66,
+            // The least that the engine takes.
+            Motion::Sixty => 16,
         }
     }
 }
@@ -41,7 +54,7 @@ pub struct Look {
     pub direct: bool,
     /// What moves is shown in four greys, not in black and white dots.
     pub greys: bool,
-    pub quick: bool,
+    pub motion: Motion,
     /// One of [`REFRESHES`].
     pub refresh: u32,
     /// Below [`DARKNESSES`].
@@ -51,7 +64,7 @@ pub struct Look {
 pub struct Settings {
     file: PathBuf,
     pub engine: ForEngine,
-    /// `quick` in here is not saved: [`Settings::look`] takes the engine's.
+    /// `motion` in here is not saved: [`Settings::look`] takes the engine's.
     look: Look,
     /// A tap at the left or right edge of a page turns it.
     pub edges: bool,
@@ -69,12 +82,12 @@ impl Settings {
                 scale: 150,
                 block: true,
                 pictures: true,
-                quick: true,
+                motion: Motion::Sixty,
             },
             look: Look {
                 direct: true,
                 greys: false,
-                quick: true,
+                motion: Motion::Sixty,
                 refresh: 3,
                 darkness: 0,
             },
@@ -106,7 +119,11 @@ impl Settings {
                 }
                 "block" => s.engine.block = on,
                 "pictures" => s.engine.pictures = on,
-                "quick" => s.engine.quick = on,
+                "motion" => {
+                    if let Some(m) = n.and_then(|n| Motion::ALL.get(n as usize)) {
+                        s.engine.motion = *m;
+                    }
+                }
                 "direct" => s.look.direct = on,
                 "greys" => s.look.greys = on,
                 "edges" => s.edges = on,
@@ -120,7 +137,7 @@ impl Settings {
 
     pub fn look(&self) -> Look {
         Look {
-            quick: self.engine.quick,
+            motion: self.engine.motion,
             ..self.look
         }
     }
@@ -135,7 +152,7 @@ impl Settings {
             ("scale", e.scale),
             ("block", e.block.into()),
             ("pictures", e.pictures.into()),
-            ("quick", e.quick.into()),
+            ("motion", e.motion as u32),
             ("direct", l.direct.into()),
             ("greys", l.greys.into()),
             ("refresh", l.refresh),
@@ -165,12 +182,12 @@ mod tests {
             scale: 200,
             block: false,
             pictures: false,
-            quick: false,
+            motion: Motion::Quick,
         };
         *s.look_mut() = Look {
             direct: false,
             greys: true,
-            quick: false,
+            motion: Motion::Quick,
             refresh: 0,
             darkness: 2,
         };
@@ -182,11 +199,12 @@ mod tests {
         // A file of an earlier version, and values that are none.
         fs::write(
             d.path().join("settings.txt"),
-            "scale=7\nblock=0\nrefresh=5\ndarkness=9\nnonsense\n",
+            "scale=7\nblock=0\nrefresh=5\ndarkness=9\nmotion=3\nnonsense\n",
         )
         .unwrap();
         let s = Settings::load(d.path());
         assert_eq!((s.engine.scale, s.engine.block), (150, false));
         assert_eq!((s.look().refresh, s.look().darkness), (3, 0));
+        assert_eq!(s.look().motion, Motion::Sixty);
     }
 }

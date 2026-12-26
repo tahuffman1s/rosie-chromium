@@ -36,8 +36,8 @@ title and "page / pages".
   - **Screen.** *Full refresh* after each page, 3 (as it comes), 6 or 12, or never. *Greys of
     pages*: as they are, darker, darkest; the darker two make pale text readable and what is
     nearly white white. *What moves is shown in* dots or the panel's four quick greys.
-    *Motion*: steady or quick (as it comes), how often the engine draws and the panel is
-    given a picture. *Direct drive* (on): see below.
+    *Motion*: steady, quick or quick 60 (as it comes), how often the engine draws and the
+    panel is given a picture: up to 8, 15 or 60 times a second. *Direct drive* (on): see below.
   - **Pages.** Their size (125 to 200 %), whether pictures are loaded, "Skip ads and
     trackers", a tap at the left or right edge turns the page (off), the page keys swapped
     (off), and starting with the page that was open last (off).
@@ -64,9 +64,10 @@ certificate checks.
 
 And while it runs:
 
-- **The page's clock is the panel's.** The compositor draws at most fifteen pictures a second
-  (`--eros-frame-ms=66`; eight with Motion on steady), where it would draw sixty that nobody
-  sees. A turned page waits for that clock more than once on its way. Animations, scrolling
+- **The page's clock is the panel's.** The compositor draws at most as many pictures a
+  second as Motion says (`--eros-frame-ms`), sixty unless changed, as Inkboy's QUICK 60: a dot
+  on its way is turned round. Where taking a picture and sending it needs longer than half of
+  that time, the app takes fewer. A turned page waits for that clock more than once on its way. Animations, scrolling
   and `requestAnimationFrame` run at that pace.
 - **No picture is encoded.** The page goes from the compositor to the app as grey pixels in
   shared memory, only the part that changed.

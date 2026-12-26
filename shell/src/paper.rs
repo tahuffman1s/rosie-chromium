@@ -13,7 +13,7 @@
 //! (after sleep, or now and then against shadows) takes the page along, and what the hole
 //! leaves behind when it closes is drawn over.
 
-use crate::settings::Look;
+use crate::settings::{Look, Motion};
 use rosie_app::rosie_platform::{Display, DisplayCaps, Frame, Platform, Refresh, Waveform};
 use rosie_app::rosie_ui::Rect;
 use rosie_app::Ctx;
@@ -228,14 +228,22 @@ const PACE: Pace = Pace {
 
 /// The direct mode turns a dot in half the time of the fast one.
 fn pace(look: &Look, direct: bool) -> Pace {
-    if look.quick && direct {
-        Pace {
+    match look.motion {
+        // As Inkboy's: a tile may go at every look (dots on their way are turned round), as
+        // few enough rectangles that the driver's 64 updates are not used up.
+        Motion::Sixty => Pace {
+            gap_ms: 14,
+            flight_ms: if direct { 220 } else { 430 },
+            max_in_flight: 48,
+            max_rects: 3,
+            ..PACE
+        },
+        Motion::Quick if direct => Pace {
             gap_ms: 65,
             flight_ms: 220,
             ..PACE
-        }
-    } else {
-        PACE
+        },
+        _ => PACE,
     }
 }
 

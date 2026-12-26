@@ -228,7 +228,7 @@ impl Drop for Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::Settings;
+    use crate::settings::{Motion, Settings};
     use serde_json::json;
     use std::os::unix::fs::PermissionsExt;
 
@@ -253,7 +253,7 @@ mod tests {
             "--force-device-scale-factor=1.5",
             "--window-size=550,693",
             "--eros-screen=/dev/shm/x",
-            "--eros-frame-ms=66",
+            "--eros-frame-ms=16",
             "--blink-settings=caretBlinkInterval=0",
             "--host-resolver-rules=MAP ads.test ^NOTFOUND,MAP *.ads.test ^NOTFOUND",
         ] {
@@ -263,7 +263,7 @@ mod tests {
             .iter()
             .filter(|x| x.starts_with("--disable-features="))
             .all(|x| !x.contains(' ')));
-        (s.block, s.pictures, s.quick) = (false, false, false);
+        (s.block, s.pictures, s.motion) = (false, false, Motion::Steady);
         let a = arguments(&start(d.path(), s));
         for want in [
             "--eros-frame-ms=125",

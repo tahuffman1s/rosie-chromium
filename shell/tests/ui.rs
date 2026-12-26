@@ -138,7 +138,7 @@ fn a_page_goes_out_in_dots_and_rests_in_greys() {
     drop(p);
     // And then nothing more is sent, however long somebody reads.
     let d = tempfile::tempdir().unwrap();
-    let r = run(d.path(), "wait 40000", on_a_page);
+    let r = run(d.path(), "wait 140000", on_a_page);
     assert!(
         r.panel.borrow().refreshes.len() <= sent + 1,
         "only the minute in the status bar"
@@ -148,7 +148,7 @@ fn a_page_goes_out_in_dots_and_rests_in_greys() {
 #[test]
 fn the_menu_over_the_page_and_back() {
     let d = tempfile::tempdir().unwrap();
-    let r = run(d.path(), "wait 4000\nkey menu\nwait 500", on_a_page);
+    let r = run(d.path(), "wait 14000\nkey menu\nwait 500", on_a_page);
     assert!(r.msgs.contains(&Msg::Menu));
     assert!(!r.page_in_greys());
     // Nothing of the page is left between the rows of the menu.
@@ -156,7 +156,7 @@ fn the_menu_over_the_page_and_back() {
     let d = tempfile::tempdir().unwrap();
     let r = run(
         d.path(),
-        "wait 4000\nkey menu\nwait 500\nkey back\nwait 4000",
+        "wait 14000\nkey menu\nwait 500\nkey back\nwait 14000",
         on_a_page,
     );
     assert!(r.page_in_greys());
@@ -165,7 +165,7 @@ fn the_menu_over_the_page_and_back() {
 #[test]
 fn sleep_brings_the_page_back() {
     let d = tempfile::tempdir().unwrap();
-    let r = run(d.path(), "wait 4000\nkey power\nwait 3000", on_a_page);
+    let r = run(d.path(), "wait 14000\nkey power\nwait 14000", on_a_page);
     assert!(r.page_in_greys());
     let p = r.panel.borrow();
     assert!(
@@ -209,7 +209,7 @@ fn pages_turn_but_not_under_rosies_quick_settings() {
 fn the_spot_under_a_finger() {
     let d = tempfile::tempdir().unwrap();
     // The page is white there; the touch is dark at once.
-    let r = run(d.path(), "wait 4000\ntap 400 882\nwait 60", on_a_page);
+    let r = run(d.path(), "wait 14000\ntap 400 882\nwait 60", on_a_page);
     let row = r.row(882);
     assert_ne!(row[400], row[100]);
 }
@@ -217,7 +217,7 @@ fn the_spot_under_a_finger() {
 #[test]
 fn a_field_brings_the_keyboard_and_keeps_its_rows_free() {
     let d = tempfile::tempdir().unwrap();
-    let r = run(d.path(), "wait 4000", |b| {
+    let r = run(d.path(), "wait 14000", |b| {
         on_a_page(b);
         b.page.editing = true;
     });
@@ -348,7 +348,10 @@ fn turned(settings: &str, turns: usize) -> Vec<Vec<Refresh>> {
     let (mut platform, panel) = headless_in(d.path());
     platform.display = Box::new(WithDirect(platform.display));
     let platform = app.paper.before(platform);
-    let script = format!("wait 4000{}", "\nkey pageforward\nwait 4000".repeat(turns));
+    let script = format!(
+        "wait 14000{}",
+        "\nkey pageforward\nwait 14000".repeat(turns)
+    );
     panel.borrow_mut().script = parse_script(&script).unwrap();
     let at = Rc::<RefCell<Vec<usize>>>::default();
     let app = Turning {
@@ -420,14 +423,14 @@ fn settings_and_the_way_back() {
     let d = tempfile::tempdir().unwrap();
     let r = run(
         d.path(),
-        "wait 4000\nkey menu\nwait 200\ntap 300 330\nwait 1000",
+        "wait 14000\nkey menu\nwait 200\ntap 300 330\nwait 1000",
         on_a_page,
     );
     assert!(r.msgs.contains(&Msg::Panel), "{:?}", r.msgs);
     let d = tempfile::tempdir().unwrap();
     let r = run(
         d.path(),
-        "wait 4000\nkey menu\nwait 200\ntap 300 420\nwait 1000",
+        "wait 14000\nkey menu\nwait 200\ntap 300 420\nwait 1000",
         on_a_page,
     );
     assert!(r.msgs.contains(&Msg::Reading), "{:?}", r.msgs);
@@ -435,7 +438,7 @@ fn settings_and_the_way_back() {
     let d = tempfile::tempdir().unwrap();
     let r = run(
         d.path(),
-        "wait 4000\nkey menu\nwait 200\ntap 300 420\nwait 200\nkey back\nwait 200\nkey back\nwait 4000",
+        "wait 14000\nkey menu\nwait 200\ntap 300 420\nwait 200\nkey back\nwait 200\nkey back\nwait 14000",
         on_a_page,
     );
     assert!(r.page_in_greys());
@@ -443,7 +446,7 @@ fn settings_and_the_way_back() {
     let d = tempfile::tempdir().unwrap();
     let r = run(
         d.path(),
-        "wait 4000\nkey menu\nwait 200\ntap 300 510\nwait 4000",
+        "wait 14000\nkey menu\nwait 200\ntap 300 510\nwait 14000",
         on_a_page,
     );
     assert!(r.msgs.contains(&Msg::Clean), "{:?}", r.msgs);
@@ -470,4 +473,23 @@ fn edges_and_keys_as_set() {
         turns("edges=1", taps),
         [Msg::Turn(-1), page(400), Msg::Turn(1)]
     );
+}
+
+#[test]
+fn sixty_looks_a_second_while_something_happens() {
+    let every = |settings: &str| {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("data")).unwrap();
+        std::fs::write(d.path().join("data/settings.txt"), settings).unwrap();
+        let env = AppEnv::from_lookup(|k| match k {
+            "ROSIE_PLATFORM" => Some("sim".into()),
+            "ROSIE_APP_DATA" => Some(d.path().join("data").display().to_string()),
+            _ => None,
+        });
+        let mut b = Browser::new(&env);
+        b.page.loading = true;
+        b.tick_every().unwrap().as_millis()
+    };
+    assert_eq!(every(""), 16);
+    assert_eq!((every("motion=1"), every("motion=0")), (30, 30));
 }

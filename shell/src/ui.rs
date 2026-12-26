@@ -6,7 +6,7 @@ use crate::engine::{Engine, Heard, Start};
 use crate::page::{Changed, Page};
 use crate::paper::{Paper, Sheet, TILE};
 use crate::screen::Screen;
-use crate::settings::{ForEngine, Look, Settings, DARKNESSES, REFRESHES, SCALES};
+use crate::settings::{ForEngine, Look, Motion, Settings, DARKNESSES, REFRESHES, SCALES};
 use crate::unpack::{self, Done};
 use rosie_app::rosie_platform::{sim, Key, WifiState};
 use rosie_app::rosie_ui::canvas::Canvas;
@@ -40,6 +40,8 @@ const OVERLAP: f64 = 36.0;
 /// How often the engine is looked at: while something happens, and while nothing does.
 const BUSY: Duration = Duration::from_millis(30);
 const IDLE: Duration = Duration::from_millis(200);
+/// While something happens and pages move sixty times a second.
+const SIXTIETH: Duration = Duration::from_millis(16);
 /// While a turned page is on its way: a look costs next to nothing, and waiting is seen.
 const TURNING: Duration = Duration::from_millis(10);
 /// While a page is loading it changes all the time; the panel gets a picture this often.
@@ -79,7 +81,7 @@ pub enum Msg {
     Refresh(usize),
     Darkness(usize),
     Greys(usize),
-    Quick(usize),
+    Motion(usize),
     Direct,
     Pictures,
     Edges,
@@ -140,6 +142,8 @@ pub struct Browser {
     turned: bool,
     /// The page was loading at the last look.
     was_loading: bool,
+    /// No picture is taken before this: the reader needs its time for other things too.
+    rest_until: Instant,
     /// Whether the panel has its direct mode, as of when the menu was opened.
     direct_now: Option<bool>,
     /// The address kept for the next start ([`Settings::resume`]).
@@ -240,6 +244,7 @@ impl Browser {
             shown_at: Instant::now(),
             turned: false,
             was_loading: false,
+            rest_until: Instant::now(),
             direct_now: None,
             kept: String::new(),
             spot_until: None,
@@ -492,12 +497,15 @@ impl Browser {
     fn show_page(&mut self, cx: &mut Ctx) -> bool {
         // A page that is loading changes all the time, and what moved a little moves again.
         let loading = self.page.loading;
-        let every = if self.launched.quick {
-            LOADING_EVERY / 2
-        } else {
+        let every = if self.launched.motion == Motion::Steady {
             LOADING_EVERY
+        } else {
+            LOADING_EVERY / 2
         };
-        let due = self.turned || !loading || self.shown_at.elapsed() >= every;
+        let began = Instant::now();
+        let mut took = false;
+        let due = (self.scripted() || began >= self.rest_until)
+            && (self.turned || !loading || self.shown_at.elapsed() >= every);
         // A page that was turned and a page that has loaded are both one more on the panel.
         let refresh = self.settings.look().refresh;
         if std::mem::replace(&mut self.was_loading, loading) && !loading {
@@ -505,6 +513,7 @@ impl Browser {
         }
         if let (true, Some(s)) = (due, &mut self.screen) {
             if s.look() {
+                took = true;
                 self.shown_at = Instant::now();
                 if std::mem::take(&mut self.turned) {
                     self.paper.page(refresh);
@@ -522,7 +531,13 @@ impl Browser {
             self.spot_until = None;
             sheet.touch(None);
         }
-        sheet.flush(now, loading, cx)
+        let more = sheet.flush(now, loading, cx);
+        if took {
+            // As long again for the engine and for fingers: where a picture takes longer
+            // than half a sixtieth there are fewer of them.
+            self.rest_until = Instant::now() + began.elapsed();
+        }
+        more
     }
 
     /// A page that found no connection is tried again when there is one: Wi-Fi is
@@ -811,10 +826,10 @@ impl Browser {
             ),
             choice(
                 "Motion",
-                "Steady is easier on the battery; pages turn a little later",
-                words(&["Steady", "Quick"]),
-                look.quick.into(),
-                Msg::Quick,
+                "Up to 8, 15 or 60 pictures a second. Fewer save battery",
+                words(&["Steady", "Quick", "Quick 60"]),
+                look.motion as usize,
+                Msg::Motion,
             ),
             switch("Direct drive", direct, look.direct, Msg::Direct),
         ];
@@ -1145,7 +1160,7 @@ impl RosieApp for Browser {
             Msg::Scale(i) => self.settings.engine.scale = SCALES[i],
             Msg::Block => self.settings.engine.block ^= true,
             Msg::Pictures => self.settings.engine.pictures ^= true,
-            Msg::Quick(i) => self.settings.engine.quick = i == 1,
+            Msg::Motion(i) => self.settings.engine.motion = Motion::ALL[i],
             Msg::Refresh(i) => self.settings.look_mut().refresh = REFRESHES[i],
             Msg::Darkness(i) => self.settings.look_mut().darkness = (i as u8).min(DARKNESSES - 1),
             Msg::Greys(i) => self.settings.look_mut().greys = i == 1,
@@ -1297,7 +1312,11 @@ impl RosieApp for Browser {
         let busy = self.page.loading
             || Instant::now() < self.busy_until
             || matches!(self.state, State::Unpacking(..));
-        Some(if busy { BUSY } else { IDLE })
+        Some(match busy {
+            true if self.launched.motion == Motion::Sixty => SIXTIETH,
+            true => BUSY,
+            false => IDLE,
+        })
     }
 
     fn tick(&mut self, cx: &mut Ctx) -> Option<Msg> {
