@@ -5,13 +5,15 @@
 //! what changed in the engine's picture goes out at once as black and white dots, in the
 //! panel's direct mode where it has one, and once it stands still it is shown again in the
 //! panel's sixteen greys. A page turns in the time of a key press and is read in full
-//! quality.
+//! quality. After some pages ([`Paper::page`]) the whole panel is driven clean instead,
+//! which takes the shadows with it.
 //!
 //! Two that draw on one panel must agree on what it holds. [`Through`] stands before the
 //! display: the SDK's updates lose their part in the hole, an update that drives every dot
 //! (after sleep, or now and then against shadows) takes the page along, and what the hole
 //! leaves behind when it closes is drawn over.
 
+use crate::settings::Look;
 use rosie_app::rosie_platform::{Display, DisplayCaps, Frame, Platform, Refresh, Waveform};
 use rosie_app::rosie_ui::Rect;
 use rosie_app::Ctx;
@@ -20,7 +22,7 @@ use std::io;
 use std::rc::Rc;
 use std::time::Duration;
 use tusche::present::{Flush, Options, Pass, Presenter, Rest};
-use tusche::{Leave, Pace, Pattern, Surface, View};
+use tusche::{Full, Leave, Mode, Pace, Panel, Pattern, Surface, Update, View};
 
 /// A tile's side. The page is whole tiles: 33 of them across the panel's 825 dots.
 pub const TILE: u32 = 25;
@@ -37,6 +39,11 @@ pub struct Paper {
     sheet: Cell<bool>,
     /// The SDK drove every dot of the panel since the sheet last asked.
     whole: Cell<bool>,
+    /// The panel's direct mode may be used, by the sheet and by the SDK.
+    direct: Cell<bool>,
+    /// Pages shown since every dot was driven, and whether that is to be done now.
+    pages: Cell<u32>,
+    clean: Cell<bool>,
 }
 
 impl Paper {
@@ -48,7 +55,32 @@ impl Paper {
             left: Cell::new(false),
             sheet: Cell::new(false),
             whole: Cell::new(false),
+            direct: Cell::new(true),
+            pages: Cell::new(0),
+            clean: Cell::new(false),
         })
+    }
+
+    /// Another page is shown. The panel is driven clean once `every` of them were.
+    pub fn page(&self, every: u32) {
+        self.pages.set(self.pages.get() + 1);
+        if every > 0 && self.pages.get() >= every {
+            self.clean.set(true);
+        }
+    }
+
+    /// Drive every dot of the panel once the page stands still.
+    pub fn clean(&self) {
+        self.clean.set(true);
+    }
+
+    fn cleaned(&self) {
+        self.pages.set(0);
+        self.clean.set(false);
+    }
+
+    pub fn set_direct(&self, on: bool) {
+        self.direct.set(on);
     }
 
     pub fn hole(&self) -> Option<Rect> {
@@ -70,6 +102,16 @@ impl Paper {
             inner: platform.display,
         });
         platform
+    }
+}
+
+impl Paper {
+    /// The SDK goes direct where the panel can, whatever this app's settings say.
+    fn allowed(&self, mut r: Refresh) -> Refresh {
+        if r.waveform == Waveform::Direct && !self.direct.get() {
+            r.waveform = Waveform::Fast;
+        }
+        r
     }
 }
 
@@ -109,6 +151,7 @@ impl Display for Through {
         let every = |r: &Refresh| r.full && r.rect == Rect::new(0, 0, frame.width, frame.height);
         let list = if let Some(r) = refresh.iter().find(|r| every(r)) {
             p.whole.set(true);
+            p.cleaned();
             vec![*r]
         } else if p.left.get() {
             // The SDK does not know what the page left: everything that differs, in greys.
@@ -120,6 +163,7 @@ impl Display for Through {
         } else {
             refresh.iter().flat_map(|r| around(r, hole)).collect()
         };
+        let list: Vec<Refresh> = list.into_iter().map(|r| p.allowed(r)).collect();
         if !list.is_empty() {
             self.inner.present(
                 &Frame {
@@ -168,11 +212,12 @@ fn around(r: &Refresh, hole: Option<Rect>) -> Vec<Refresh> {
 }
 
 /// A page is read, not played: a tile goes out again when the panel has shown it, and a
-/// change of the whole page (a turn, a new page) as one picture.
+/// change of the whole page (a turn, a new page) as one picture. The engine's pictures are
+/// whole, so nothing waits for more of one.
 const PACE: Pace = Pace {
     gap_ms: 125,
     big_percent: 25,
-    settle_ms: Some(60),
+    settle_ms: None,
     max_in_flight: 32,
     flight_ms: 300,
     backoff_ms: 80,
@@ -180,6 +225,94 @@ const PACE: Pace = Pace {
     max_rects: 6,
     leave: Leave::Together,
 };
+
+/// The direct mode turns a dot in half the time of the fast one.
+fn pace(look: &Look, direct: bool) -> Pace {
+    if look.quick && direct {
+        Pace {
+            gap_ms: 65,
+            flight_ms: 220,
+            ..PACE
+        }
+    } else {
+        PACE
+    }
+}
+
+/// How long a tile must stand before it is shown in greys. Until those are there the panel
+/// cannot show anything else in it: while a page loads, longer than from one picture of it
+/// to the next.
+const STILL_MS: u64 = 500;
+const STILL_LOADING_MS: u64 = 1500;
+/// The panel is driven clean this long after it was due, though something still moves.
+const CLEAN_ANYWAY_MS: u64 = 4000;
+
+/// The panel as Tusche is given it.
+///
+/// Tusche sends a tile's first change after it was shown in greys in the slow two-level
+/// mode, as the quickest modes drive a dot only from black or white. But the page is in
+/// greys whenever somebody has read it: every turn would go out that way and none direct.
+/// The direct mode drives a dot from a grey too, so where the panel has it, it is used.
+struct Quickest<'a>(tusche_rosie::Display<'a>);
+
+impl Panel for Quickest<'_> {
+    fn present(&mut self, frame: &tusche::Frame, updates: &[Update]) -> Result<(), Full> {
+        let direct = self.0.direct;
+        let updates: Vec<Update> = updates
+            .iter()
+            .map(|u| match u.mode {
+                Mode::Mono if direct => Update {
+                    mode: Mode::Direct,
+                    ..*u
+                },
+                _ => *u,
+            })
+            .collect();
+        self.0.present(frame, &updates)
+    }
+    fn supports(&self, mode: Mode) -> bool {
+        self.0.supports(mode)
+    }
+}
+
+/// What each grey of a page is shown as. Pale text is hard to read on paper: with a
+/// darkness, greys are darker and what is nearly white is white.
+fn shades(darkness: u8) -> [u8; 256] {
+    let power = match darkness {
+        0 => return std::array::from_fn(|i| i as u8),
+        1 => 1.6,
+        _ => 2.6,
+    };
+    std::array::from_fn(|i| ((i as f32 / 240.0).min(1.0).powf(power) * 255.0).round() as u8)
+}
+
+/// `loading`: more pictures come. `clean`: the panel is driven clean soon, so tiles are
+/// not shown in greys before that.
+fn options(look: &Look, loading: bool, clean: bool) -> Options {
+    let rest = Rest {
+        still_ms: if loading { STILL_LOADING_MS } else { STILL_MS },
+        // A part of the page that moves by itself wears without a page being turned.
+        flash_wear: if look.refresh == 0 { 0 } else { 12 },
+        grey_ms: 500,
+        max_rects: 4,
+        each_tile: true,
+        foresee: None,
+    };
+    // A pale grey has the same dots as white. Its tiles go out too, though no dot of
+    // them turns: only what went out quick is shown again in greys.
+    Options {
+        rest: (!clean).then_some(rest),
+        skip_unchanged: false,
+        whole_after_full: true,
+        quick: if look.greys {
+            Mode::Quick4
+        } else {
+            Mode::Quick
+        },
+        direct: look.direct,
+        ..Options::default()
+    }
+}
 
 /// The page in its hole.
 pub struct Sheet {
@@ -191,6 +324,13 @@ pub struct Sheet {
     show: Presenter,
     /// For the page at rest.
     greys: Pattern,
+    look: Look,
+    shades: [u8; 256],
+    /// There is a picture that was not looked at yet.
+    news: bool,
+    /// Something was last sent, and driving the panel clean was first due (ms).
+    sent_ms: Option<u64>,
+    due_ms: Option<u64>,
     changed: Vec<usize>,
     spot: Option<Rect>,
     fresh: bool,
@@ -199,7 +339,7 @@ pub struct Sheet {
 
 impl Sheet {
     /// A sheet for the hole `at`, which is whole tiles.
-    pub fn new(paper: &Rc<Paper>, at: Rect) -> Sheet {
+    pub fn new(paper: &Rc<Paper>, at: Rect, look: Look) -> Sheet {
         let (w, h) = (at.w as usize, at.h as usize);
         // Letters have soft edges: near black is black and near white is white, or every
         // letter would wear a fringe of dots until the page rests.
@@ -210,28 +350,26 @@ impl Sheet {
             1,
         );
         dots.set_greys(Surface::plain_greys());
-        let rest = Rest {
-            still_ms: 300,
-            flash_wear: 12,
-            grey_ms: 500,
-            max_rects: 4,
-            each_tile: true,
-            foresee: None,
-        };
-        // A pale grey has the same dots as white. Its tiles go out too, though no dot of
-        // them turns: only what went out quick is shown again in greys.
-        let opts = Options {
-            rest: Some(rest),
-            skip_unchanged: false,
-            ..Options::default()
-        };
+        if look.greys {
+            dots.set_levels(4);
+        }
         Sheet {
             paper: paper.clone(),
             at,
             grey: vec![255; w * h],
             dots,
-            show: Presenter::new(tusche::Rect::new(at.x, at.y, at.w, at.h), TILE, PACE, opts),
+            show: Presenter::new(
+                tusche::Rect::new(at.x, at.y, at.w, at.h),
+                TILE,
+                PACE,
+                options(&look, false, false),
+            ),
             greys: Pattern::bayer4(),
+            look,
+            shades: shades(look.darkness),
+            news: true,
+            sent_ms: None,
+            due_ms: None,
             changed: Vec::new(),
             spot: None,
             fresh: true,
@@ -251,11 +389,14 @@ impl Sheet {
         for to in self.grey.chunks_exact_mut(w) {
             let n = rows.next().map_or(0, |from| {
                 let n = w.min(from.len());
-                to[..n].copy_from_slice(&from[..n]);
+                for (t, f) in to.iter_mut().zip(from) {
+                    *t = self.shades[*f as usize];
+                }
                 n
             });
             to[n..].fill(255);
         }
+        self.news = true;
     }
 
     /// The spot under a finger, turned dark: the page's own answer takes longer. `None`:
@@ -267,8 +408,9 @@ impl Sheet {
         self.spot = spot;
     }
 
-    /// Send what is due. `true` as long as there is more to come.
-    pub fn flush(&mut self, now_ms: u64, cx: &mut Ctx) -> bool {
+    /// Send what is due. `loading`: the page is not all there yet. `true` as long as there
+    /// is more to come.
+    pub fn flush(&mut self, now_ms: u64, loading: bool, cx: &mut Ctx) -> bool {
         let (w, h) = self.paper.size;
         let paper = self.paper.clone();
         let mut pixels = paper.pixels.borrow_mut();
@@ -280,11 +422,20 @@ impl Sheet {
                 height: h as usize,
             });
         }
-        self.dots.look(&self.grey, &mut self.changed);
-        for &i in &self.changed {
-            self.show.mark(i);
+        // Looking at 866,000 dots takes the reader a while: only when there are new ones.
+        if std::mem::take(&mut self.news) {
+            self.dots.look(&self.grey, &mut self.changed);
+            for &i in &self.changed {
+                self.show.mark(i);
+            }
         }
-        self.show.looked(self.changed.len());
+        if !paper.clean.get() {
+            self.due_ms = None;
+        } else if self.due_ms.is_none() {
+            self.due_ms = Some(now_ms);
+        }
+        self.show
+            .set_options(options(&self.look, loading, self.due_ms.is_some()));
         if !self.moving && !self.show.at_rest() {
             // Dots on their way may be turned round, and the panel stays awake.
             self.moving = true;
@@ -292,6 +443,9 @@ impl Sheet {
         }
         let quick = tusche_rosie::quickest(cx);
         let mut panel = tusche_rosie::Display::new(cx, quick);
+        panel.direct &= self.look.direct;
+        self.show.sender().set_pace(pace(&self.look, panel.direct));
+        let mut panel = Quickest(panel);
         let (at, stride, spot) = (self.at, w as usize, self.spot);
         let (dots, greys, grey) = (&mut self.dots, &self.greys, &self.grey);
         paper.sheet.set(true);
@@ -306,15 +460,7 @@ impl Sheet {
                         dots.draw(i);
                         dots.blit(i, pixels, stride, (at.x as usize, at.y as usize));
                     }
-                    Pass::Clean => {
-                        for y in r.y as usize..r.bottom() as usize {
-                            let line = (y - at.y as usize) * at.w as usize;
-                            for x in r.x as usize..r.right() as usize {
-                                pixels[y * stride + x] =
-                                    greys.level(grey[line + x - at.x as usize], x, y, 16);
-                            }
-                        }
-                    }
+                    Pass::Clean => in_greys(greys, grey, at, tusche_rosie::rect(r), pixels, stride),
                 }
                 let dark = spot
                     .map(|s| s.intersect(&tusche_rosie::rect(r)))
@@ -329,11 +475,70 @@ impl Sheet {
             },
         );
         paper.sheet.set(false);
-        let more = !self.show.at_rest() || !matches!(done, Flush::Idle | Flush::Unchanged);
+        if matches!(done, Flush::Sent { .. } | Flush::Full) {
+            self.sent_ms = Some(now_ms);
+        }
+        let stood = self.sent_ms.map_or(u64::MAX, |t| now_ms.saturating_sub(t));
+        if let Some(due) = self.due_ms {
+            let still = !loading && self.show.at_rest() && stood >= STILL_MS;
+            if self.spot.is_none() && (still || now_ms.saturating_sub(due) >= CLEAN_ANYWAY_MS) {
+                self.drive_clean(cx, &mut pixels);
+            }
+        }
+        // Until the greys are out the panel stays awake and never makes the app wait.
+        let more = !self.show.at_rest()
+            || !matches!(done, Flush::Idle | Flush::Unchanged)
+            || self.due_ms.is_some()
+            || stood <= STILL_MS + 100;
         if self.moving && !more {
             self.still(cx);
         }
         more
+    }
+
+    /// The page in greys, with every dot of the panel driven: no shadow stays. What is
+    /// around the page goes along.
+    fn drive_clean(&mut self, cx: &mut Ctx, pixels: &mut [u8]) {
+        let (w, h) = self.paper.size;
+        in_greys(
+            &self.greys,
+            &self.grey,
+            self.at,
+            self.at,
+            pixels,
+            w as usize,
+        );
+        // Below a page that was made smaller is Rosie's keyboard, which Rosie may have drawn
+        // itself: what this app has for those rows is not what is there.
+        let bottom = if (self.at.bottom() as u32) < h - crate::ui::FOOT_H {
+            self.at.bottom() as u32
+        } else {
+            h
+        };
+        self.paper.sheet.set(true);
+        let sent = cx.platform_mut().display.present(
+            &Frame {
+                width: w,
+                height: h,
+                pixels,
+            },
+            &[Refresh {
+                rect: Rect::new(0, 0, w, bottom),
+                waveform: Waveform::Gc16,
+                full: true,
+            }],
+        );
+        self.paper.sheet.set(false);
+        // Refused (the panel has enough to do): again at the next look.
+        if sent.is_ok() {
+            self.show.redrawn(&tusche::Frame {
+                pixels,
+                width: w as usize,
+                height: h as usize,
+            });
+            self.paper.cleaned();
+            self.due_ms = None;
+        }
     }
 
     /// Nothing moves, or something else is on the screen.
@@ -344,9 +549,28 @@ impl Sheet {
     }
 }
 
+/// `r` of the screen, in the hole `at`, in the panel's sixteen greys.
+fn in_greys(greys: &Pattern, grey: &[u8], at: Rect, r: Rect, pixels: &mut [u8], stride: usize) {
+    for y in r.y as usize..r.bottom() as usize {
+        let line = (y - at.y as usize) * at.w as usize;
+        for x in r.x as usize..r.right() as usize {
+            pixels[y * stride + x] = greys.level(grey[line + x - at.x as usize], x, y, 16);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn darker_greys_and_white_paper() {
+        assert!(shades(0).iter().enumerate().all(|(i, &v)| i == v as usize));
+        let (one, two) = (shades(1), shades(2));
+        assert_eq!((one[0], one[240], two[255]), (0, 255, 255));
+        assert!(two[150] < one[150] && one[150] < 150);
+        assert!(two.windows(2).all(|v| v[0] <= v[1]));
+    }
 
     fn r(x: i32, y: i32, w: u32, h: u32) -> Refresh {
         Refresh {

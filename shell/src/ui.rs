@@ -6,7 +6,7 @@ use crate::engine::{Engine, Heard, Start};
 use crate::page::{Changed, Page};
 use crate::paper::{Paper, Sheet, TILE};
 use crate::screen::Screen;
-use crate::settings::{Settings, SCALES};
+use crate::settings::{ForEngine, Look, Settings, DARKNESSES, REFRESHES, SCALES};
 use crate::unpack::{self, Done};
 use rosie_app::rosie_platform::{sim, Key, WifiState};
 use rosie_app::rosie_ui::canvas::Canvas;
@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 const W: u32 = 825;
 const H: u32 = 1200;
 const BAR_H: u32 = 72;
-const FOOT_H: u32 = 38;
+pub const FOOT_H: u32 = 38;
 const TOP: i32 = (STATUS_H + BAR_H) as i32;
 /// The page, and the page above Rosie's keyboard.
 const PAGE_H: u32 = H - STATUS_H - BAR_H - FOOT_H;
@@ -40,8 +40,12 @@ const OVERLAP: f64 = 36.0;
 /// How often the engine is looked at: while something happens, and while nothing does.
 const BUSY: Duration = Duration::from_millis(30);
 const IDLE: Duration = Duration::from_millis(200);
+/// While a turned page is on its way: a look costs next to nothing, and waiting is seen.
+const TURNING: Duration = Duration::from_millis(10);
 /// While a page is loading it changes all the time; the panel gets a picture this often.
 const LOADING_EVERY: Duration = Duration::from_millis(700);
+/// As wide are the edges of a page that turn it, if they do.
+const EDGE: i32 = 80;
 /// How long the spot under a finger stays dark, and how often Wi-Fi is asked for while a
 /// page waits for it.
 const SPOT: Duration = Duration::from_millis(250);
@@ -68,6 +72,19 @@ pub enum Msg {
     Star,
     Scale(usize),
     Block,
+    /// The two pages of settings.
+    Panel,
+    Reading,
+    Clean,
+    Refresh(usize),
+    Darkness(usize),
+    Greys(usize),
+    Quick(usize),
+    Direct,
+    Pictures,
+    Edges,
+    SwapKeys,
+    Resume,
     Forget,
     Download,
     Answer(bool),
@@ -81,6 +98,9 @@ pub enum View {
     Page,
     Address,
     Menu,
+    /// Settings, from the menu: the panel, and pages.
+    Panel,
+    Reading,
 }
 
 /// The engine as the screen sees it.
@@ -104,6 +124,9 @@ pub struct Browser {
     /// The rows the last finger came down in.
     finger: Rc<Cell<i32>>,
     settings: Settings,
+    /// What the engine was started with. Settings that are changed in the menu get there
+    /// when the menu is left.
+    launched: ForEngine,
     bookmarks: Bookmarks,
     pub view: View,
     back_to: View,
@@ -115,6 +138,12 @@ pub struct Browser {
     /// When the last picture was taken from the engine, or the last news shown.
     shown_at: Instant,
     turned: bool,
+    /// The page was loading at the last look.
+    was_loading: bool,
+    /// Whether the panel has its direct mode, as of when the menu was opened.
+    direct_now: Option<bool>,
+    /// The address kept for the next start ([`Settings::resume`]).
+    kept: String,
     spot_until: Option<Instant>,
     wifi_at: Instant,
     /// The time in the status bar.
@@ -137,8 +166,39 @@ impl Browser {
             .and_then(|t| address::from_rosie(&t))
         {
             b.open(&url);
+        } else if b.settings.resume {
+            let last = std::fs::read_to_string(b.last_file()).unwrap_or_default();
+            if is_web(&last) {
+                b.open(&last);
+                b.kept = last;
+            }
         }
         b
+    }
+
+    fn last_file(&self) -> PathBuf {
+        self.env.data.join("last.txt")
+    }
+
+    /// Keep the address of the page for the next start, if that is wanted.
+    fn keep_place(&mut self) {
+        let url = &self.page.url;
+        if self.settings.resume
+            && !self.page.loading
+            && self.page.error.is_none()
+            && is_web(url)
+            && *url != self.kept
+        {
+            self.kept = url.clone();
+            if let Err(e) = std::fs::write(self.last_file(), url) {
+                eprintln!("chromium: last.txt: {e}");
+            }
+        }
+    }
+
+    fn forget_place(&mut self) {
+        self.kept.clear();
+        let _ = std::fs::remove_file(self.last_file());
     }
 
     /// Without an engine.
@@ -151,17 +211,24 @@ impl Browser {
             .unwrap_or_default()
             .trim()
             .to_string();
-        let page = Page::new(css(settings.scale, PAGE_H), &downloads(env), &version);
+        let page = Page::new(
+            css(settings.engine.scale, PAGE_H),
+            &downloads(env),
+            &version,
+        );
+        let paper = Paper::new(W, H);
+        paper.set_direct(settings.look().direct);
         Browser {
             env: env.clone(),
             version,
             state: State::None,
             page,
             screen: None,
-            paper: Paper::new(W, H),
+            paper,
             sheet: None,
             finger: Rc::default(),
             bookmarks: Bookmarks::load(&env.data),
+            launched: settings.engine,
             settings,
             view: View::Start,
             back_to: View::Start,
@@ -172,6 +239,9 @@ impl Browser {
             notice: None,
             shown_at: Instant::now(),
             turned: false,
+            was_loading: false,
+            direct_now: None,
+            kept: String::new(),
             spot_until: None,
             wifi_at: Instant::now(),
             time: String::new(),
@@ -191,8 +261,9 @@ impl Browser {
     fn launch(&mut self) {
         // The old one leaves before the new one opens the same profile.
         self.state = State::None;
+        self.launched = self.settings.engine;
         self.page = Page::new(
-            css(self.settings.scale, PAGE_H),
+            css(self.launched.scale, PAGE_H),
             &downloads(&self.env),
             &self.version,
         );
@@ -225,8 +296,8 @@ impl Browser {
             engine: &self.engine_dir(),
             data: &self.env.data,
             screen: screen.path(),
-            size: css(self.settings.scale, PAGE_H),
-            settings: &self.settings,
+            size: css(self.launched.scale, PAGE_H),
+            settings: self.launched,
             blocked: BLOCKED,
             version: &self.version,
         })?;
@@ -243,7 +314,16 @@ impl Browser {
         }
     }
 
+    /// The menu is left: what was changed in it for the engine takes effect.
+    fn settle(&mut self) {
+        if self.settings.engine != self.launched {
+            self.relaunch();
+            self.wake();
+        }
+    }
+
     fn open(&mut self, url: &str) {
+        self.settle();
         self.page.open(url);
         self.view = View::Page;
         self.notice = None;
@@ -272,13 +352,13 @@ impl Browser {
 
     fn fit(&mut self) {
         let h = if self.typing() { SMALL_H } else { PAGE_H };
-        let (w, h) = css(self.settings.scale, h);
+        let (w, h) = css(self.launched.scale, h);
         self.page.resize(w, h);
         self.wake();
     }
 
     fn scale(&self) -> f64 {
-        self.settings.scale as f64 / 100.0
+        self.launched.scale as f64 / 100.0
     }
 
     fn page_rect(&self) -> Rect {
@@ -295,7 +375,7 @@ impl Browser {
     }
 
     fn turn(&mut self, by: i32) {
-        let (_, h) = css(self.settings.scale, self.page_rect().h);
+        let (_, h) = css(self.launched.scale, self.page_rect().h);
         self.page.scroll(0.0, by as f64 * (h as f64 - OVERLAP));
         self.turned = true;
         self.place_at = Some(Instant::now() + Duration::from_millis(400));
@@ -362,7 +442,10 @@ impl Browser {
         if c.field {
             self.fit();
         }
-        if self.view == View::Menu {
+        if c.bars {
+            self.keep_place();
+        }
+        if matches!(self.view, View::Menu | View::Panel | View::Reading) {
             return None;
         }
         if c.dialog || (c.field && self.view == View::Page) {
@@ -398,7 +481,7 @@ impl Browser {
         let at = self.page_shows().then(|| self.page_rect());
         self.paper.set_hole(at);
         if self.sheet.as_ref().map(Sheet::at) != at {
-            self.sheet = at.map(|r| Sheet::new(&self.paper, r));
+            self.sheet = at.map(|r| Sheet::new(&self.paper, r, self.settings.look()));
             if let (Some(sheet), Some(s)) = (&mut self.sheet, &self.screen) {
                 sheet.picture(&s.pixels, s.width as usize);
             }
@@ -408,11 +491,24 @@ impl Browser {
     /// Take the engine's picture and send what is due of the page. `true`: more to come.
     fn show_page(&mut self, cx: &mut Ctx) -> bool {
         // A page that is loading changes all the time, and what moved a little moves again.
-        let due = self.turned || !self.page.loading || self.shown_at.elapsed() >= LOADING_EVERY;
+        let loading = self.page.loading;
+        let every = if self.launched.quick {
+            LOADING_EVERY / 2
+        } else {
+            LOADING_EVERY
+        };
+        let due = self.turned || !loading || self.shown_at.elapsed() >= every;
+        // A page that was turned and a page that has loaded are both one more on the panel.
+        let refresh = self.settings.look().refresh;
+        if std::mem::replace(&mut self.was_loading, loading) && !loading {
+            self.paper.page(refresh);
+        }
         if let (true, Some(s)) = (due, &mut self.screen) {
             if s.look() {
                 self.shown_at = Instant::now();
-                self.turned = false;
+                if std::mem::take(&mut self.turned) {
+                    self.paper.page(refresh);
+                }
                 if let Some(sheet) = &mut self.sheet {
                     sheet.picture(&s.pixels, s.width as usize);
                 }
@@ -426,7 +522,7 @@ impl Browser {
             self.spot_until = None;
             sheet.touch(None);
         }
-        sheet.flush(now, cx)
+        sheet.flush(now, loading, cx)
     }
 
     /// A page that found no connection is tried again when there is one: Wi-Fi is
@@ -600,7 +696,11 @@ impl Browser {
         if let Some(e) = &self.page.error {
             return self.message("This page did not open", explain(e), again());
         }
-        PageView(Rect::new(0, 0, 0, 0)).el()
+        PageView {
+            r: Rect::new(0, 0, 0, 0),
+            edges: self.settings.edges,
+        }
+        .el()
     }
 
     fn start_page(&self) -> El<Msg> {
@@ -636,31 +736,29 @@ impl Browser {
                 .el(),
         );
         rows.push(
-            list_row("Skip ads and trackers")
-                .subtitle("Does not load from large advertising networks")
-                .trailing(Trailing::El(toggle(self.settings.block, Msg::Block).el()))
-                .on_tap(Msg::Block)
+            list_row("Screen")
+                .subtitle("Full refresh, darkness, how what moves is shown")
+                .trailing(Trailing::Chevron)
+                .on_tap(Msg::Panel)
+                .el(),
+        );
+        rows.push(
+            list_row("Pages")
+                .subtitle("Size, pictures, ads, how pages are turned")
+                .trailing(Trailing::Chevron)
+                .on_tap(Msg::Reading)
+                .el(),
+        );
+        rows.push(
+            list_row("Clean the screen")
+                .subtitle("One flash that takes all shadows away")
+                .on_tap(Msg::Clean)
                 .el(),
         );
         rows.push(
             list_row("Forget everything")
                 .subtitle("Cookies, log-ins and saved pages; not the bookmarks")
                 .on_tap(Msg::Forget)
-                .el(),
-        );
-        let now = SCALES
-            .iter()
-            .position(|&s| s == self.settings.scale)
-            .unwrap_or(1);
-        let sizes = segmented(
-            SCALES.iter().map(|s| format!("{s} %")).collect(),
-            now,
-            Msg::Scale,
-        );
-        rows.push(
-            column(vec![label("Size of pages", BODY).el(), sizes.el()])
-                .gap(M)
-                .padding(Insets::xy(MARGIN, L))
                 .el(),
         );
         rows.push(
@@ -671,6 +769,104 @@ impl Browser {
             .el(),
         );
         app_frame(cx, "Browser", Msg::Leave, column(rows).el())
+    }
+
+    /// Settings: how a page gets onto the panel.
+    fn panel_settings(&self, cx: &Ctx) -> El<Msg> {
+        let look: Look = self.settings.look();
+        let direct = match self.direct_now {
+            _ if look.greys => "Not while what moves is shown in four greys",
+            Some(false) => "The panel cannot do it now: too cold, or an older system",
+            _ => "Dots turn in half the time. Off leaves fewer shadows",
+        };
+        let every = |n: &u32| match n {
+            0 => "Never".to_string(),
+            1 => "Each".to_string(),
+            n => n.to_string(),
+        };
+        let rows = vec![
+            choice(
+                "Full refresh after so many pages",
+                "A flash takes the shadows of earlier pages away",
+                REFRESHES.iter().map(every).collect(),
+                REFRESHES
+                    .iter()
+                    .position(|&n| n == look.refresh)
+                    .unwrap_or(0),
+                Msg::Refresh,
+            ),
+            choice(
+                "Greys of pages",
+                "Darker makes pale text readable and paper white",
+                words(&["As they are", "Darker", "Darkest"]),
+                look.darkness as usize,
+                Msg::Darkness,
+            ),
+            choice(
+                "What moves is shown in",
+                "Dots are quicker. Greys look richer and leave more shadows",
+                words(&["Dots", "4 greys"]),
+                look.greys.into(),
+                Msg::Greys,
+            ),
+            choice(
+                "Motion",
+                "Steady is easier on the battery; pages turn a little later",
+                words(&["Steady", "Quick"]),
+                look.quick.into(),
+                Msg::Quick,
+            ),
+            switch("Direct drive", direct, look.direct, Msg::Direct),
+        ];
+        app_frame(cx, "Screen", Msg::Leave, column(rows).el())
+    }
+
+    /// Settings: what pages are like and how they are turned.
+    fn page_settings(&self, cx: &Ctx) -> El<Msg> {
+        let s = &self.settings;
+        let rows = vec![
+            choice(
+                "Size of pages",
+                "Larger letters, less on a page",
+                SCALES.iter().map(|s| format!("{s} %")).collect(),
+                SCALES
+                    .iter()
+                    .position(|&n| n == s.engine.scale)
+                    .unwrap_or(1),
+                Msg::Scale,
+            ),
+            switch(
+                "Load pictures",
+                "Without them pages are there sooner",
+                s.engine.pictures,
+                Msg::Pictures,
+            ),
+            switch(
+                "Skip ads and trackers",
+                "Does not load from large advertising networks",
+                s.engine.block,
+                Msg::Block,
+            ),
+            switch(
+                "Tap the edges to turn",
+                "Left edge back, right edge on; links there are not tapped",
+                s.edges,
+                Msg::Edges,
+            ),
+            switch(
+                "Swap the page keys",
+                "In this app only",
+                s.swap_keys,
+                Msg::SwapKeys,
+            ),
+            switch(
+                "Start with the last page",
+                "Instead of the bookmarks",
+                s.resume,
+                Msg::Resume,
+            ),
+        ];
+        app_frame(cx, "Pages", Msg::Leave, column(rows).el())
     }
 
     fn address_view(&self, cx: &Ctx) -> El<Msg> {
@@ -722,8 +918,21 @@ impl Browser {
         }
     }
 
+    /// Where the menu and the address lead back to: never to one another.
+    fn keep_way_back(&mut self) {
+        if matches!(self.view, View::Start | View::Page) {
+            self.back_to = self.view;
+        }
+    }
+
     fn leave(&mut self) -> Flow {
-        self.view = self.back_to;
+        self.view = match self.view {
+            View::Panel | View::Reading => View::Menu,
+            _ => self.back_to,
+        };
+        if self.view != View::Menu {
+            self.settle();
+        }
         Flow::Redraw(Change::Screen)
     }
 
@@ -752,6 +961,37 @@ impl Browser {
         self.wake();
         Flow::Stay
     }
+}
+
+fn words(w: &[&str]) -> Vec<String> {
+    w.iter().map(|w| w.to_string()).collect()
+}
+
+/// A setting of a few values.
+fn choice(
+    title: &str,
+    about: &str,
+    values: Vec<String>,
+    now: usize,
+    msg: impl Fn(usize) -> Msg + 'static,
+) -> El<Msg> {
+    let text = column(vec![label(title, BODY).el(), label(about, CAPTION).el()]).gap(XS);
+    column(vec![text.el(), segmented(values, now, msg).el()])
+        .gap(M)
+        .padding(Insets::xy(MARGIN, L))
+        .el()
+}
+
+fn switch(title: &str, about: &str, on: bool, msg: Msg) -> El<Msg> {
+    list_row(title)
+        .subtitle(about)
+        .trailing(Trailing::El(toggle(on, msg.clone()).el()))
+        .on_tap(msg)
+        .el()
+}
+
+fn is_web(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
 }
 
 fn downloads(env: &AppEnv) -> String {
@@ -794,6 +1034,8 @@ impl RosieApp for Browser {
         self.time = cx.time_text();
         let child = match self.view {
             View::Menu => self.menu(cx),
+            View::Panel => self.panel_settings(cx),
+            View::Reading => self.page_settings(cx),
             View::Address => self.address_view(cx),
             _ => {
                 let c = column(vec![])
@@ -825,17 +1067,19 @@ impl RosieApp for Browser {
             Msg::Reload if self.page.loading => self.page.stop(),
             Msg::Reload => self.page.reload(),
             Msg::Menu => {
-                self.back_to = self.view;
+                self.keep_way_back();
                 self.view = View::Menu;
+                self.direct_now = Some(cx.platform_mut().display.caps().direct);
                 return screen;
             }
             Msg::Leave => return self.leave(),
             Msg::Home => {
                 self.view = View::Start;
+                self.settle();
                 return screen;
             }
             Msg::Edit => {
-                self.back_to = self.view;
+                self.keep_way_back();
                 self.view = View::Address;
                 self.text.clear();
                 self.cursor = 0;
@@ -879,18 +1123,45 @@ impl RosieApp for Browser {
                 self.bookmarks.toggle(&self.page.url, &self.page.title);
                 return Flow::Redraw(Change::Content);
             }
-            Msg::Scale(i) => {
-                if SCALES[i] == self.settings.scale {
-                    return Flow::Stay;
-                }
-                self.settings.scale = SCALES[i];
-                self.settings.save();
-                self.relaunch();
+            Msg::Panel | Msg::Reading => {
+                self.view = if msg == Msg::Panel {
+                    View::Panel
+                } else {
+                    View::Reading
+                };
+                return screen;
             }
-            Msg::Block => {
-                self.settings.block = !self.settings.block;
-                self.settings.save();
-                self.relaunch();
+            Msg::Clean => {
+                let flow = self.leave();
+                if self.page_shows() {
+                    // The page's own sheet does it, with the page in it.
+                    self.paper.clean();
+                } else {
+                    cx.request_full_refresh();
+                }
+                self.wake();
+                return flow;
+            }
+            Msg::Scale(i) => self.settings.engine.scale = SCALES[i],
+            Msg::Block => self.settings.engine.block ^= true,
+            Msg::Pictures => self.settings.engine.pictures ^= true,
+            Msg::Quick(i) => self.settings.engine.quick = i == 1,
+            Msg::Refresh(i) => self.settings.look_mut().refresh = REFRESHES[i],
+            Msg::Darkness(i) => self.settings.look_mut().darkness = (i as u8).min(DARKNESSES - 1),
+            Msg::Greys(i) => self.settings.look_mut().greys = i == 1,
+            Msg::Direct => {
+                self.settings.look_mut().direct ^= true;
+                self.paper.set_direct(self.settings.look().direct);
+            }
+            Msg::Edges => self.settings.edges ^= true,
+            Msg::SwapKeys => self.settings.swap_keys ^= true,
+            Msg::Resume => {
+                self.settings.resume ^= true;
+                if self.settings.resume {
+                    self.keep_place();
+                } else {
+                    self.forget_place();
+                }
             }
             Msg::Forget => {
                 // The engine leaves first: it would write its cookies once more.
@@ -903,6 +1174,7 @@ impl RosieApp for Browser {
                         _ => {}
                     }
                 }
+                self.forget_place();
                 self.launch();
                 self.view = View::Start;
                 self.notice = Some("Cookies, log-ins and saved pages are gone".into());
@@ -931,22 +1203,32 @@ impl RosieApp for Browser {
                 return screen;
             }
         }
+        if matches!(self.view, View::Panel | View::Reading) {
+            self.settings.save();
+        }
         self.wake();
         Flow::Redraw(Change::Content)
     }
 
     fn key(&mut self, key: Key, _: &mut Ctx) -> Option<Msg> {
+        let key = match key {
+            Key::PageForward if self.settings.swap_keys => Key::PageBack,
+            Key::PageBack if self.settings.swap_keys => Key::PageForward,
+            k => k,
+        };
         match (key, self.view) {
             (Key::PageForward, View::Page) => Some(Msg::Turn(1)),
             (Key::PageBack, View::Page) => Some(Msg::Turn(-1)),
-            (Key::Back, View::Menu | View::Address) => Some(Msg::Leave),
+            (Key::Back, View::Menu | View::Address | View::Panel | View::Reading) => {
+                Some(Msg::Leave)
+            }
             (Key::Back, View::Page) => Some(if self.page.can_go(-1) {
                 Msg::Back
             } else {
                 Msg::Home
             }),
             (Key::Back, View::Start) => Some(Msg::Close),
-            (Key::Menu, View::Menu) => Some(Msg::Leave),
+            (Key::Menu, View::Menu | View::Panel | View::Reading) => Some(Msg::Leave),
             (Key::Menu, _) => Some(Msg::Menu),
             _ => None,
         }
@@ -1008,6 +1290,9 @@ impl RosieApp for Browser {
         if self.env.platform == "sim" && !self.scripted() {
             // Always the same, or the script's `wait` would not take as long as it says.
             return Some(BUSY);
+        }
+        if self.turned && Instant::now() < self.busy_until && !self.scripted() {
+            return Some(TURNING);
         }
         let busy = self.page.loading
             || Instant::now() < self.busy_until
@@ -1105,22 +1390,29 @@ impl Widget<Msg> for Whole {
 }
 
 /// The page among the widgets: only its place. What is in it is drawn by the sheet.
-struct PageView(Rect);
+struct PageView {
+    r: Rect,
+    /// A tap at its left or right edge turns it.
+    edges: bool,
+}
 
 impl Widget<Msg> for PageView {
     fn measure(&mut self, _: &mut UiCx, max_w: u32, max_h: u32) -> (u32, u32) {
         (max_w, max_h)
     }
     fn layout(&mut self, _: &mut UiCx, r: Rect) {
-        self.0 = r;
+        self.r = r;
     }
     fn draw(&self, _: &mut UiCx, _: &mut Canvas) {}
     fn rect(&self) -> Rect {
-        self.0
+        self.r
     }
     fn tap(&self, x: i32, y: i32) -> Option<(Msg, Rect)> {
-        self.0
-            .contains(x, y)
-            .then(|| (Msg::Page(x - self.0.x, y - self.0.y), Rect::new(x, y, 1, 1)))
+        let msg = match x - self.r.x {
+            x if self.edges && x < EDGE => Msg::Turn(-1),
+            x if self.edges && x >= self.r.w as i32 - EDGE => Msg::Turn(1),
+            x => Msg::Page(x, y - self.r.y),
+        };
+        self.r.contains(x, y).then(|| (msg, Rect::new(x, y, 1, 1)))
     }
 }

@@ -1,6 +1,6 @@
 //! The engine's process: its command line, and the pipe the DevTools protocol runs on.
 
-use crate::settings::Settings;
+use crate::settings::ForEngine;
 use serde_json::Value;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
@@ -24,7 +24,7 @@ pub struct Start<'a> {
     pub screen: &'a Path,
     /// The view, in CSS pixels.
     pub size: (u32, u32),
-    pub settings: &'a Settings,
+    pub settings: ForEngine,
     /// Hosts not to load from.
     pub blocked: &'a str,
     /// The engine's version.
@@ -47,7 +47,6 @@ pub fn arguments(s: &Start) -> Vec<String> {
         // Nothing moves by itself on paper.
         "--disable-smooth-scrolling",
         "--force-prefers-reduced-motion",
-        "--blink-settings=caretBlinkInterval=0",
         "--hide-scrollbars",
         "--autoplay-policy=user-gesture-required",
         "--mute-audio",
@@ -57,8 +56,6 @@ pub fn arguments(s: &Start) -> Vec<String> {
         "--disable-sync",
         "--no-pings",
         "--disable-crash-reporter",
-        // One picture for each the panel can show; it takes 260 ms for one.
-        "--eros-frame-ms=125",
         "--font-render-hinting=none",
         "--disable-lcd-text",
         "--disable-cookie-encryption",
@@ -71,6 +68,15 @@ pub fn arguments(s: &Start) -> Vec<String> {
             .replace(' ', ""),
     );
     a.push("--enable-features=NetworkServiceInProcess2".into());
+    a.push(format!("--eros-frame-ms={}", s.settings.frame_ms()));
+    a.push(format!(
+        "--blink-settings=caretBlinkInterval=0{}",
+        if s.settings.pictures {
+            ""
+        } else {
+            ",imagesEnabled=false"
+        }
+    ));
     a.push(format!("--eros-screen={}", s.screen.display()));
     a.push(format!("--user-agent={}", crate::page::agent(s.version)));
     a.push(format!(
@@ -222,10 +228,11 @@ impl Drop for Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::Settings;
     use serde_json::json;
     use std::os::unix::fs::PermissionsExt;
 
-    fn start<'a>(d: &'a Path, settings: &'a Settings) -> Start<'a> {
+    fn start(d: &Path, settings: ForEngine) -> Start<'_> {
         Start {
             engine: d,
             data: d,
@@ -240,12 +247,14 @@ mod tests {
     #[test]
     fn the_command_line() {
         let d = tempfile::tempdir().unwrap();
-        let mut s = Settings::load(d.path());
-        let a = arguments(&start(d.path(), &s));
+        let mut s = Settings::load(d.path()).engine;
+        let a = arguments(&start(d.path(), s));
         for want in [
             "--force-device-scale-factor=1.5",
             "--window-size=550,693",
             "--eros-screen=/dev/shm/x",
+            "--eros-frame-ms=66",
+            "--blink-settings=caretBlinkInterval=0",
             "--host-resolver-rules=MAP ads.test ^NOTFOUND,MAP *.ads.test ^NOTFOUND",
         ] {
             assert!(a.iter().any(|x| x == want), "{want} in {a:?}");
@@ -254,10 +263,15 @@ mod tests {
             .iter()
             .filter(|x| x.starts_with("--disable-features="))
             .all(|x| !x.contains(' ')));
-        s.block = false;
-        assert!(!arguments(&start(d.path(), &s))
-            .iter()
-            .any(|x| x.starts_with("--host-resolver-rules")));
+        (s.block, s.pictures, s.quick) = (false, false, false);
+        let a = arguments(&start(d.path(), s));
+        for want in [
+            "--eros-frame-ms=125",
+            "--blink-settings=caretBlinkInterval=0,imagesEnabled=false",
+        ] {
+            assert!(a.iter().any(|x| x == want), "{want} in {a:?}");
+        }
+        assert!(!a.iter().any(|x| x.starts_with("--host-resolver-rules")));
     }
 
     /// The pipe, with a shell script for an engine: it answers on 4 what it hears on 3.
@@ -267,8 +281,8 @@ mod tests {
         let exe = d.path().join("headless_shell");
         std::fs::write(&exe, "#!/bin/sh\nexec cat <&3 >&4\n").unwrap();
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let s = Settings::load(d.path());
-        let mut e = Engine::start(&start(d.path(), &s)).unwrap();
+        let s = Settings::load(d.path()).engine;
+        let mut e = Engine::start(&start(d.path(), s)).unwrap();
         e.send(r#"{"id":1}"#);
         let until = Instant::now() + Duration::from_secs(5);
         loop {

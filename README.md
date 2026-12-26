@@ -31,8 +31,19 @@ title and "page / pages".
 - A link that opens a new window opens in the same page: there is one.
 - What is not a page (a book, a PDF, an archive) is saved to `Downloads` in the books folder;
   the line under the page says when it is there, and a tap opens it in the reader.
-- The menu: bookmarks, the size of pages (125 to 200 %), "Skip ads and trackers", and
-  "Forget everything" (cookies, log-ins, the cache).
+- The menu: bookmarks, "Clean the screen" (one flash that takes all shadows away), "Forget
+  everything" (cookies, log-ins, the cache, the last page), and two pages of settings:
+  - **Screen.** *Full refresh* after each page, 3 (as it comes), 6 or 12, or never. *Greys of
+    pages*: as they are, darker, darkest; the darker two make pale text readable and what is
+    nearly white white. *What moves is shown in* dots or the panel's four quick greys.
+    *Motion*: steady or quick (as it comes), how often the engine draws and the panel is
+    given a picture. *Direct drive* (on): see below.
+  - **Pages.** Their size (125 to 200 %), whether pictures are loaded, "Skip ads and
+    trackers", a tap at the left or right edge turns the page (off), the page keys swapped
+    (off), and starting with the page that was open last (off).
+
+  What needs the engine started again (size, pictures, ads, motion) takes effect when the
+  menu is left, once for all of it.
 - "Skip ads and trackers" is on unless switched off: nothing is loaded from the advertising and
   measuring networks in [blocked-hosts.txt](blocked-hosts.txt). It is a short list of large
   ones, not a full ad blocker.
@@ -53,8 +64,9 @@ certificate checks.
 
 And while it runs:
 
-- **The page's clock is the panel's.** The compositor draws at most eight pictures a second
-  (`--eros-frame-ms=125`), where it would draw sixty that nobody sees. Animations, scrolling
+- **The page's clock is the panel's.** The compositor draws at most fifteen pictures a second
+  (`--eros-frame-ms=66`; eight with Motion on steady), where it would draw sixty that nobody
+  sees. A turned page waits for that clock more than once on its way. Animations, scrolling
   and `requestAnimationFrame` run at that pace.
 - **No picture is encoded.** The page goes from the compositor to the app as grey pixels in
   shared memory, only the part that changed.
@@ -75,8 +87,15 @@ And while it runs:
 - **The frame** is Rosie's SDK and widgets throughout (`ui.rs`).
 - **The page is drawn with [Tusche](https://github.com/tahuffman1s/tusche)** (`paper.rs`). What
   changes goes out at once as black and white dots, tile by tile, in the panel's direct mode
-  where it has one; 0.3 s after it stands still it is shown again in the panel's 16 greys.
-  Every twelfth time a tile's clean-up is a flash. Between changes the panel is off.
+  where it has one; 0.5 s after it stands still it is shown again in the panel's 16 greys (a
+  part of a page that is still loading after 1.5 s: until greys are out nothing else can be
+  shown there). Between changes the panel is off.
+- **Direct drive.** Tusche sends a tile's first change after greys in the slow two-level mode
+  (DU), which is right for the panel's A2. A page that somebody has read is always in greys,
+  so every turn went out that way and none direct. The direct mode drives a dot from a grey
+  too, so with it the turn goes direct (`Quickest` in `paper.rs`).
+- **Full refresh.** A page that was turned or has loaded counts as one. When it is due, the
+  whole panel is driven (GC16, every dot), bars included, in place of the greys.
 - The SDK does not know the page: it is a hole in its screen. A layer before the display
   keeps the SDK's updates out of the hole, lets a full refresh take the page along (after
   sleep), and draws over what the hole leaves behind.
