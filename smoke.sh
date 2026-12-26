@@ -3,14 +3,14 @@
 # follows a link, scrolls and types, and fails unless all of that arrived at the site and
 # the page is on the panel.
 #
-#   apps/chromium/smoke.sh       after build.sh payload
+#   smoke.sh       after build.sh payload
 #   SMOKE_OUT=dir                where the pictures and logs go (default target/chromium)
 #
 # This is what stands between a new upstream release and the store (chromium.yml).
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../.." && pwd)
+ROOT=$(cd "$HERE" && pwd)
 OUT=${SMOKE_OUT:-${CHROMIUM_WORK:-$ROOT/target/chromium}}
 mkdir -p "$OUT"
 

@@ -1,10 +1,10 @@
 #!/bin/sh
 # Follows upstream: points this app at Chromium's stable release for Linux.
 #
-#   apps/chromium/track.sh                    look; if stable is newer than upstream.env,
+#   track.sh                    look; if stable is newer than upstream.env,
 #                                             rewrite upstream.env for it
-#   apps/chromium/track.sh 160.0.8200.50      the same for a release you name
-#   apps/chromium/track.sh --rebuild          the same release once more, with our own
+#   track.sh 160.0.8200.50      the same for a release you name
+#   track.sh --rebuild          the same release once more, with our own
 #                                             changes to it (raises ENGINE_BUILD and PACKAGE_BUILD)
 #
 # Prints `changed=true|false`, `version=` and `tag=` (also to $GITHUB_OUTPUT when that is

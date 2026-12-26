@@ -1,4 +1,4 @@
-// Part of the eros build of Chromium (tahuffman1s/rosie-apps, apps/chromium).
+// Part of the eros build of Chromium (tahuffman1s/rosie-chromium).
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
@@ -35,7 +35,7 @@ namespace {
 constexpr char kErosScreen[] = "eros-screen";
 constexpr char kErosFrameMs[] = "eros-frame-ms";
 
-// The head of the file; the app's side is apps/chromium/src/screen.rs. The app
+// The head of the file; the app's side is src/screen.rs. The app
 // makes the file, as large as the largest page it will ask for.
 struct Head {
   uint32_t magic;

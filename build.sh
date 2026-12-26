@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the Chromium app. See README.md beside this file.
 #
-#   apps/chromium/build.sh            the package's contents, from the engine named in
+#   build.sh            the package's contents, from the engine named in
 #                                     upstream.env (or the one built here); leaves
 #                                       target/<rust target>/release/chromium         the app
 #                                       target/<rust target>/release/chromium.files/  payload.tar.zst,
@@ -11,15 +11,15 @@
 # The engine, which takes a four-core machine many hours and is therefore built rarely
 # (.github/workflows/chromium.yml) and kept as a release of this repository:
 #
-#   apps/chromium/build.sh source     upstream's source with overlay/ and patches/, and the
+#   build.sh source     upstream's source with overlay/ and patches/, and the
 #                                     compilers it names, in $CHROMIUM_WORK/src
-#   apps/chromium/build.sh engine [SECONDS]
+#   build.sh engine [SECONDS]
 #                                     build it, for so long at most; run it again to go on.
 #                                     Exit code 75: the time was up
-#   apps/chromium/build.sh payload    pack what the device needs of it:
+#   build.sh payload    pack what the device needs of it:
 #                                     $CHROMIUM_WORK/payload.tar.zst
-#   apps/chromium/build.sh manifest   app.toml from app.toml.in, for upstream.env's release
-#   apps/chromium/build.sh version    the app's version for that release
+#   build.sh manifest   app.toml from app.toml.in, for upstream.env's release
+#   build.sh version    the app's version for that release
 #
 # Needs: curl, tar, ar, xz, zstd, unzip, patch, python3, go (1.26 or later, or one that fetches
 # it), ninja, gperf, the 32-bit libgcc and libc (lib32gcc-s1) for the parts of V8 that run
@@ -29,7 +29,7 @@
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../.." && pwd)
+ROOT=$(cd "$HERE" && pwd)
 W=${CHROMIUM_WORK:-$ROOT/target/chromium}
 DL=$W/dl
 SRC=$W/src
@@ -39,7 +39,6 @@ RUST_TARGET=${RUST_TARGET:-armv7-unknown-linux-musleabihf}
 RELEASE=$ROOT/target/$RUST_TARGET/release
 FILES=$RELEASE/chromium.files
 GCS=https://commondatastorage.googleapis.com
-REPO=${GITHUB_REPOSITORY:-tahuffman1s/rosie-apps}
 # Rosie's store refuses a package that unpacks to more than this (MAX_PACKAGE in
 # crates/rosie-app/src/store.rs).
 STORE_LIMIT=$((64 * 1024 * 1024))
@@ -276,7 +275,7 @@ payload() {
 
 app() {
     if [ -n "$ENGINE_SHA256" ]; then
-        fetch "$ENGINE_TAG.tar.zst" "https://github.com/$REPO/releases/download/$ENGINE_TAG/payload.tar.zst" "$ENGINE_SHA256"
+        fetch "$ENGINE_TAG.tar.zst" "https://github.com/$ENGINE_REPO/releases/download/$ENGINE_TAG/payload.tar.zst" "$ENGINE_SHA256"
         packed=$DL/$ENGINE_TAG.tar.zst
     else
         packed=$W/payload.tar.zst

@@ -2,9 +2,9 @@
 name = "eros-chromium"
 # The app's version is Chromium's (../app.toml); this crate only draws around it.
 version = "0.1.0"
-edition.workspace = true
-license.workspace = true
-repository.workspace = true
+edition = "2021"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/tahuffman1s/rosie-chromium"
 description = "The app around Chromium's engine: Rosie's look, touch and keyboard, the page on the panel"
 
 [lib]
@@ -16,9 +16,9 @@ name = "chromium"
 path = "src/main.rs"
 
 [dependencies]
-rosie-app.workspace = true
-tusche.workspace = true
-tusche-rosie.workspace = true
+rosie-app = { git = "https://github.com/tahuffman1s/rosie", rev = "f7861f5" }
+tusche = { git = "https://github.com/tahuffman1s/tusche", rev = "2d0c7e7" }
+tusche-rosie = { path = "../tusche-rosie" }
 serde_json = "1"
 # The engine is packed (../build.sh): zstd in plain Rust, and tar.
 ruzstd = "0.8"

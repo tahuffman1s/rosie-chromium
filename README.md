@@ -146,11 +146,11 @@ After a change to `patches/`, `overlay/` or `args.gn`, start the workflow by han
 
 ```
 cargo test -p eros-chromium                  # the app, on the simulated panel, without an engine
-apps/chromium/build.sh engine                # source, compilers, build: hours, 30 GB
-apps/chromium/build.sh payload
-apps/chromium/sim.sh -o /tmp/out.png https://example.com/     # the ARM engine under qemu-arm
-apps/chromium/smoke.sh                       # what the workflow runs
-apps/chromium/build.sh                       # the package's contents
+build.sh engine                # source, compilers, build: hours, 30 GB
+build.sh payload
+sim.sh -o /tmp/out.png https://example.com/     # the ARM engine under qemu-arm
+smoke.sh                       # what the workflow runs
+build.sh                       # the package's contents
 ```
 
 ## Licence
@@ -167,3 +167,10 @@ source project; this build is not made or endorsed by it.
   quality, touch feel, sleep and wake, Rosie's real quick settings and keyboard over it.
 - Log-in windows of the HTTP kind (Basic), choosing files to upload, more than one page.
 - Zooming with two fingers; the size of pages is set in the menu and starts the engine again.
+
+## Releases
+
+A push to `main` with a new version in `app.toml` is tested, built and
+released here as `v<version>` by the workflow all of Rosie's apps share
+([rosie-apps](https://github.com/tahuffman1s/rosie-apps), `app.yml`). Rosie's store, whose signed
+index rosie-apps keeps, takes the latest release from here.

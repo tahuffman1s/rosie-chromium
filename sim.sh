@@ -2,7 +2,7 @@
 # Runs the app on this computer: the app itself built for it, on Rosie's simulated panel,
 # with the ARM engine of build.sh payload under qemu-arm.
 #
-#   apps/chromium/sim.sh [-s SCRIPT] [-o OUT.png] [-k DIR] [ADDRESS]
+#   sim.sh [-s SCRIPT] [-o OUT.png] [-k DIR] [ADDRESS]
 #
 #   -s SCRIPT   what is tapped and typed (Rosie's docs/apps.md, "Running on the computer");
 #               `wait` takes real time here. Default: wait 60 s
@@ -16,7 +16,7 @@
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../.." && pwd)
+ROOT=$(cd "$HERE" && pwd)
 W=${CHROMIUM_WORK:-$ROOT/target/chromium}
 script=
 out=$W/sim.png
@@ -33,7 +33,7 @@ shift $((OPTIND - 1))
 
 QEMU=${QEMU_ARM:-$(command -v qemu-arm || command -v qemu-arm-static || true)}
 [ -n "$QEMU" ] || { echo "sim.sh needs qemu-arm (set QEMU_ARM)" >&2; exit 1; }
-[ -x "$W/tree/headless_shell" ] || { echo "run apps/chromium/build.sh payload first" >&2; exit 1; }
+[ -x "$W/tree/headless_shell" ] || { echo "run build.sh payload first" >&2; exit 1; }
 (cd "$ROOT" && cargo build -q --locked -p eros-chromium)
 
 tmp=$(mktemp -d)

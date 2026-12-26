@@ -1,4 +1,4 @@
-// Part of the eros build of Chromium (tahuffman1s/rosie-apps, apps/chromium).
+// Part of the eros build of Chromium (tahuffman1s/rosie-chromium).
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
