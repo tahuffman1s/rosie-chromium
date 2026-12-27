@@ -94,7 +94,7 @@ And while it runs:
 - **Direct drive.** Tusche sends a tile's first change after greys in the slow two-level mode
   (DU), which is right for the panel's A2. A page that somebody has read is always in greys,
   so every turn went out that way and none direct. The direct mode drives a dot from a grey
-  too, so with it the turn goes direct (`Quickest` in `paper.rs`).
+  too, so with it the turn goes direct (Tusche does this by itself since 0.3.1).
 - **Full refresh.** A page that was turned or has loaded counts as one. When it is due, the
   whole panel is driven (GC16, every dot), bars included, in place of the greys.
 - The SDK does not know the page: it is a hole in its screen. A layer before the display

@@ -22,7 +22,7 @@ use std::io;
 use std::rc::Rc;
 use std::time::Duration;
 use tusche::present::{Flush, Options, Pass, Presenter, Rest};
-use tusche::{Full, Leave, Mode, Pace, Panel, Pattern, Surface, Update, View};
+use tusche::{Leave, Mode, Pace, Pattern, Surface, View};
 
 /// A tile's side. The page is whole tiles: 33 of them across the panel's 825 dots.
 pub const TILE: u32 = 25;
@@ -255,34 +255,6 @@ const STILL_LOADING_MS: u64 = 1500;
 /// The panel is driven clean this long after it was due, though something still moves.
 const CLEAN_ANYWAY_MS: u64 = 4000;
 
-/// The panel as Tusche is given it.
-///
-/// Tusche sends a tile's first change after it was shown in greys in the slow two-level
-/// mode, as the quickest modes drive a dot only from black or white. But the page is in
-/// greys whenever somebody has read it: every turn would go out that way and none direct.
-/// The direct mode drives a dot from a grey too, so where the panel has it, it is used.
-struct Quickest<'a>(tusche_rosie::Display<'a>);
-
-impl Panel for Quickest<'_> {
-    fn present(&mut self, frame: &tusche::Frame, updates: &[Update]) -> Result<(), Full> {
-        let direct = self.0.direct;
-        let updates: Vec<Update> = updates
-            .iter()
-            .map(|u| match u.mode {
-                Mode::Mono if direct => Update {
-                    mode: Mode::Direct,
-                    ..*u
-                },
-                _ => *u,
-            })
-            .collect();
-        self.0.present(frame, &updates)
-    }
-    fn supports(&self, mode: Mode) -> bool {
-        self.0.supports(mode)
-    }
-}
-
 /// What each grey of a page is shown as. Pale text is hard to read on paper: with a
 /// darkness, greys are darker and what is nearly white is white.
 fn shades(darkness: u8) -> [u8; 256] {
@@ -453,7 +425,6 @@ impl Sheet {
         let mut panel = tusche_rosie::Display::new(cx, quick);
         panel.direct &= self.look.direct;
         self.show.sender().set_pace(pace(&self.look, panel.direct));
-        let mut panel = Quickest(panel);
         let (at, stride, spot) = (self.at, w as usize, self.spot);
         let (dots, greys, grey) = (&mut self.dots, &self.greys, &self.grey);
         paper.sheet.set(true);
