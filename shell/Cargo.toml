@@ -16,9 +16,9 @@ name = "chromium"
 path = "src/main.rs"
 
 [dependencies]
-rosie-app = { git = "https://github.com/tahuffman1s/rosie-sdk", rev = "2141b4f5381c" }
-tusche = { git = "https://github.com/tahuffman1s/tusche", rev = "217ca3f" }
-tusche-rosie = { git = "https://github.com/tahuffman1s/rosie-sdk", rev = "2141b4f5381c" }
+rosie-app = { git = "https://github.com/tahuffman1s/rosie-sdk", rev = "c18d6b656720" }
+tusche = { git = "https://github.com/tahuffman1s/tusche", rev = "7ba0bb3" }
+tusche-rosie = { git = "https://github.com/tahuffman1s/rosie-sdk", rev = "c18d6b656720" }
 serde_json = "1"
 # The engine is packed (../build.sh): zstd in plain Rust, and tar.
 ruzstd = "0.8"
