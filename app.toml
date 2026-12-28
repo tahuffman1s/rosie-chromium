@@ -1,6 +1,6 @@
 id = "eros.chromium"
 name = "Chromium"
-version = "159.8154.11208"
+version = "159.8154.11209"
 description = "Web browser: upstream Chromium's own engine, cut down for the reader, with Rosie's look and keyboard. Can be the app that opens links"
 author = "eros (Chromium by the Chromium authors, BSD-3-Clause)"
 exec = "bin/chromium"
